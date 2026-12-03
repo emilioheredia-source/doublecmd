@@ -104,7 +104,8 @@ type
     FEncoding: String;
     FSourceIsLink: Boolean;
     FOverwriteReadOnly: Boolean;
-    FExpectExisting: Boolean;
+    FMayOverwrite: Boolean;
+    FTargetExists: Boolean;
     FFindFailed: Boolean;
     FPublicKey, FPrivateKey: String;
     function Connect: Boolean; override;
@@ -136,6 +137,9 @@ type
     procedure CloneTo(AValue: TFTPSendEx); virtual;
     procedure ParseRemote(Value: string); override;
     function FileExists(const FileName: String): Boolean; virtual;
+    // True if StoreFile itself refuses to overwrite (see MayOverwrite), so the
+    // caller need not ask for each file whether it exists
+    function StoreChecksTarget: Boolean; virtual;
     function CreateDir(const Directory: string): Boolean; override;
     function FileProperties(const FileName: String): Boolean; virtual;
     function CopyFile(const OldName, NewName: String): Boolean; virtual;
@@ -168,9 +172,11 @@ type
     // Set before StoreFile: a read-only target that already exists may be made
     // writable so it can be overwritten (FS_COPYFLAGS_OVERWRITE_READONLY).
     property OverwriteReadOnly: Boolean read FOverwriteReadOnly write FOverwriteReadOnly;
-    // Set before StoreFile: the caller overwrites, so the target most likely
-    // exists; look at it first rather than after a failed create.
-    property ExpectExisting: Boolean read FExpectExisting write FExpectExisting;
+    // Set before StoreFile: an existing target may be overwritten. Only obeyed
+    // where StoreChecksTarget.
+    property MayOverwrite: Boolean read FMayOverwrite write FMayOverwrite;
+    // After StoreFile failed: it found a target it may not overwrite
+    property TargetExists: Boolean read FTargetExists;
     // After FsFindFirstW returned nil: True if the directory could not be
     // listed, False if it is merely empty.
     property FindFailed: Boolean read FFindFailed;
@@ -956,6 +962,11 @@ end;
 function TFTPSendEx.FileExists(const FileName: String): Boolean;
 begin
   Result:= (Self.FileSize(FileName) >= 0);
+end;
+
+function TFTPSendEx.StoreChecksTarget: Boolean;
+begin
+  Result:= False;
 end;
 
 function TFTPSendEx.CreateDir(const Directory: string): Boolean;

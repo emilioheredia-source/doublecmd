@@ -69,6 +69,13 @@ type
     function RemoteLinkIs(const Path, Target: String): Boolean;
     function RemoteRemoveLink(const Path: String): Boolean;
     function StoreLink(const FileName, LinkTarget: String): Boolean;
+  private
+    // Whether the server refuses to create a file over an existing one, as it
+    // should. Tried once per connection; until then targets are looked at first.
+    FCreateTested, FCreateIsSafe: Boolean;
+    FLastTargetExisted: Boolean;  // guess for the next overwrite
+    FLastStored: String;          // last uploaded file, see FsSetTime
+    procedure TestCreate(const ExistingFile: String);
   protected
     FCopySCP: Boolean;
     FSFTPSession: PLIBSSH2_SFTP;
@@ -84,6 +91,8 @@ type
     procedure EndSyncSearch; override;
     function GetCurrentDir: String; override;
     function FileSize(const FileName: String): Int64; override;
+    function FileExists(const FileName: String): Boolean; override;
+    function StoreChecksTarget: Boolean; override;
     function CreateDir(const Directory: string): Boolean; override;
     function DeleteDir(const Directory: string): Boolean; override;
     function DeleteFile(const FileName: string): Boolean; override;
@@ -566,6 +575,29 @@ begin
   Result:= -1;
 end;
 
+// Over SFTP: the inherited check needs a shell and the stat command, and takes
+// a server without them as "does not exist"
+function TSftpSend.FileExists(const FileName: String): Boolean;
+begin
+  Result:= not (RemoteKind(FileName) in [rkNone, rkError]);
+end;
+
+function TSftpSend.StoreChecksTarget: Boolean;
+begin
+  Result:= not FCopySCP;
+end;
+
+procedure TSftpSend.TestCreate(const ExistingFile: String);
+var
+  Handle: PLIBSSH2_SFTP_HANDLE;
+begin
+  Handle:= libssh2_sftp_open(FSFTPSession, PAnsiChar(ExistingFile),
+                             LIBSSH2_FXF_CREAT or LIBSSH2_FXF_WRITE or LIBSSH2_FXF_EXCL, $1A0);
+  FCreateTested:= True;
+  FCreateIsSafe:= (Handle = nil);
+  if Assigned(Handle) then libssh2_sftp_close(Handle);
+end;
+
 function TSftpSend.CreateDir(const Directory: string): Boolean;
 var
   Return: Integer;
@@ -775,11 +807,11 @@ var
   MadeWritable: Boolean = False;
   ApplyModeAfter: Boolean = False;
   Replaced: Integer = 0;
+  Created: Boolean = False;
 {$IFDEF UNIX}
   LocalStat: BaseUnix.TStat;
   UploadAttrs: LIBSSH2_SFTP_ATTRIBUTES;
   LinkTarget: String;
-  Created: Boolean;
 {$ENDIF}
 
   function SetRemoteMode(Mode: clong): Boolean;
@@ -796,11 +828,29 @@ var
     Result:= (FLastError = 0);
   end;
 
+  // Looks at the target and deals with what is there: a symlink is replaced
+  // (the link, never its target), a regular file overwritten, anything else
+  // refused (rkOther). Without MayOverwrite they are left alone and reported.
+  function ClearTheWay: TRemoteKind;
+  begin
+    Inc(Replaced);
+    Result:= RemoteKind(FileName);
+    FLastTargetExisted:= not (Result in [rkNone, rkError]);
+    FTargetExists:= FLastTargetExisted and not FMayOverwrite;
+    if FTargetExists then Exit(rkOther);
+    case Result of
+      rkFile: Flags:= (Flags and not LIBSSH2_FXF_EXCL) or LIBSSH2_FXF_TRUNC;
+      rkLink: if not RemoteRemoveLink(FileName) then Result:= rkOther;
+      rkDir: Result:= rkOther;
+    end;
+  end;
+
 begin
   if FCopySCP then begin
     Result:= inherited StoreFile(FileName, Restore);
     Exit;
   end;
+  FTargetExists:= False;
 
 {$IFDEF UNIX}
   // A local symlink is recreated as a symlink, and nothing else: there is no
@@ -810,6 +860,8 @@ begin
   // followed the new link and overwrote the file it points to.
   if (fpLStat(FDirectFileName, LocalStat) = 0) and FPS_ISLNK(LocalStat.st_mode) then
   begin
+    FTargetExists:= not (FMayOverwrite or Restore) and FileExists(FileName);
+    if FTargetExists then Exit(False);
     LinkTarget:= fpReadLink(FDirectFileName);
     Exit((Length(LinkTarget) > 0) and StoreLink(FileName, LinkTarget));
   end;
@@ -831,17 +883,11 @@ begin
       // symlink included, so nothing is ever written through a link. What is
       // in the way is looked at only then, keeping a new file at one request.
       Flags:= Flags or LIBSSH2_FXF_EXCL;
-      // An overwrite most likely finds something: look first, saving the
-      // failed create. Same rules as below.
-      if FExpectExisting then
+      // When overwriting, files tend to be alike: if the last one existed,
+      // look first, saving the failed create.
+      if (not FCreateIsSafe) or (FMayOverwrite and FLastTargetExisted) then
       begin
-        Inc(Replaced);
-        case RemoteKind(FileName) of
-          rkNone: ;
-          rkFile: Flags:= (Flags and not LIBSSH2_FXF_EXCL) or LIBSSH2_FXF_TRUNC;
-          rkLink: if not RemoteRemoveLink(FileName) then Exit(False);
-          else Exit(False);
-        end;
+        if ClearTheWay = rkOther then Exit(False);
       end;
     end
     else begin
@@ -873,18 +919,8 @@ begin
         if (FLastError <> LIBSSH2_ERROR_EAGAIN) and
            ((Flags and LIBSSH2_FXF_EXCL) <> 0) and (Replaced < 3) then
         begin
-          // Something is in the way: replace a symlink (the link, never its
-          // target), overwrite a regular file, and refuse anything else.
-          Inc(Replaced);
-          case RemoteKind(FileName) of
-            rkLink:
-              if not RemoteRemoveLink(FileName) then Exit(False);
-            rkFile:
-              Flags:= (Flags and not LIBSSH2_FXF_EXCL) or LIBSSH2_FXF_TRUNC;
-            else
-              // rkNone: creating failed for another reason (permissions...)
-              Exit(False);
-          end;
+          // rkNone: creating failed for another reason (permissions...)
+          if not (ClearTheWay in [rkFile, rkLink]) then Exit(False);
           FLastError:= LIBSSH2_ERROR_EAGAIN;
           Continue;
         end;
@@ -906,11 +942,11 @@ begin
       end;
     until not ((TargetHandle = nil) and (FLastError = LIBSSH2_ERROR_EAGAIN));
 
+    Created:= (Flags and LIBSSH2_FXF_EXCL) <> 0;
 {$IFDEF UNIX}
     // The open's mode applies only to a file it creates, minus the server's
     // umask: an overwritten or resumed file keeps its old mode (sync left
     // executables non-executable that way), and group/other write is masked.
-    Created:= (Flags and LIBSSH2_FXF_EXCL) <> 0;
     ApplyModeAfter:= not Created or ((OpenMode and (S_IWGRP or S_IWOTH)) <> 0);
 {$ENDIF}
 
@@ -949,6 +985,11 @@ begin
     libssh2_session_set_blocking(FSession, 1);
     // A target made writable above gets a mode back even if the transfer failed
     if MadeWritable or (Result and ApplyModeAfter) then SetRemoteMode(OpenMode);
+    if Result then
+    begin
+      FLastStored:= FileName;
+      if Created and not FCreateTested then TestCreate(FileName);
+    end;
 {$IFDEF UNIX}
     // Only restore ownership, and only when we are root: for a normal user this
     // setstat always fails on the server, wasting a round-trip on every file.
@@ -1257,7 +1298,13 @@ function TSftpSend.FsSetTime(const FileName: String; LastAccessTime,
 var
   Attributes: LIBSSH2_SFTP_ATTRIBUTES;
 begin
-  if (LastAccessTime = nil) or (LastWriteTime = nil) then
+  // A file just uploaded was accessed now: no need to ask the server
+  if (LastAccessTime = nil) and (FileName = FLastStored) then
+  begin
+    FLastStored:= EmptyStr;
+    Attributes.atime:= DateTimeToUnixFileTime(Now);
+  end
+  else if (LastAccessTime = nil) or (LastWriteTime = nil) then
   begin
     if libssh2_sftp_stat(FSFTPSession, PAnsiChar(FileName), @Attributes) <> 0 then
       Exit(False);

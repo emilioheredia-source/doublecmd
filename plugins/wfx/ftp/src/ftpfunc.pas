@@ -1030,6 +1030,7 @@ begin
     // Skip the per-file existence probe when the target directory is one we
     // just created this operation (known-empty): the file cannot pre-exist.
     if (CopyFlags and FS_COPYFLAGS_FORCE = 0) and
+       (not FtpSend.StoreChecksTarget) and
        (not FtpSend.IsDirFresh(ExtractRemoteDir(sFileName))) and
        (FtpSend.FileExists(sFileName)) then
     begin
@@ -1039,13 +1040,15 @@ begin
     FtpSend.DataStream.Clear;
     FtpSend.DirectFileName := FileName;
     FtpSend.OverwriteReadOnly := (CopyFlags and FS_COPYFLAGS_OVERWRITE_READONLY) <> 0;
-    FtpSend.ExpectExisting := (CopyFlags and FS_COPYFLAGS_OVERWRITE) <> 0;
+    FtpSend.MayOverwrite := (CopyFlags and FS_COPYFLAGS_OVERWRITE) <> 0;
     ProgressProc(PluginNumber, LocalName, RemoteName, 0);
     if FtpSend.StoreFile(sFileName, (CopyFlags and FS_COPYFLAGS_RESUME) <> 0) then
     begin
       ProgressProc(PluginNumber, LocalName, RemoteName, 100);
       Result := FS_FILE_OK;
-    end;
+    end
+    else if FtpSend.StoreChecksTarget and FtpSend.TargetExists then
+      Result := FS_FILE_EXISTSRESUMEALLOWED;
   except
     on EReadError do Result := FS_FILE_READERROR;
     on EUserAbort do Result := FS_FILE_USERABORT;
