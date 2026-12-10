@@ -482,6 +482,7 @@ resourcestring
   rsSyncUnreadableWarning = '%d folder(s) could not be read. They are left'
     + ' untouched on both sides and will not be synchronized. Continue?';
   rsSyncTypeConflicts = '%d item(s) differ in type (red)';
+  rsSyncAbsoluteLinks = '%d absolute link(s): copies point at the originals';
   rsSyncTypeConflictWarning = '%d item(s) are a folder on one side and a file or'
     + ' link on the other (shown in red) and have no action set. They are left'
     + ' untouched on both sides and will not be synchronized. Continue?';
@@ -2048,6 +2049,8 @@ begin
     s := s + '  ' + Format(rsSyncFoldersUnreadable, [FFilteredCountRec.unreadable]);
   if FFilteredCountRec.typeConflict > 0 then
     s := s + '  ' + Format(rsSyncTypeConflicts, [FFilteredCountRec.typeConflict]);
+  if FFilteredCountRec.absoluteLinks > 0 then
+    s := s + '  ' + Format(rsSyncAbsoluteLinks, [FFilteredCountRec.absoluteLinks]);
   if FState.isRunningInState(sddsCheckingContent) then
     s := s + ' ...';
   if FCompareState = csCancelled then
@@ -2558,6 +2561,9 @@ begin
     TFileSystemCopyOperation(operation).Verify := VerifyOption;
     TFileSystemCopyOperation(operation).SetPropertyError := SetPropertyError;
     TFileSystemCopyOperation(operation).SkipFlags := SkipFlags;
+    // A link is copied with its target text as it is, as over SFTP: "Correct
+    // links" would make the copy point back at the original files
+    TFileSystemCopyOperation(operation).CorrectSymLinks := False;
   end
   else if operation is TWfxPluginCopyInOperation then
     TWfxPluginCopyInOperation(operation).SkipAllSpecialFiles := SkipFlags.SkipAllSpecialFiles;

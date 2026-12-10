@@ -182,7 +182,11 @@ type
   private
     function bothSidesAreLinks: Boolean;
     function linksAreEquivalent: Boolean;
+    function linkPlace(const side: TDoubleSide; out inside: Boolean): String;
   public
+    // A link with an absolute target inside its own synced folder: a copy of
+    // it points back at the original, so the compare warns about it
+    function hasAbsoluteLinkInside: Boolean;
     function isDir: Boolean; override;
     procedure updateState; override;
     function getNextAction: TSyncRecState; override;
@@ -274,6 +278,7 @@ type
     rightUnique: Integer;
     unreadable: Integer;
     typeConflict: Integer;
+    absoluteLinks: Integer;
   end;
 
   { TFlatDirFileList }
@@ -598,8 +603,46 @@ begin
   Result:= self.leftFile.IsLink and self.rightFile.IsLink;
 end;
 
-// Two links are the same link when they point at the same place. A link's
-// own time is not compared: SFTP cannot set it (setstat follows the link).
+// Where a link points: inside its own synced folder, the path from that
+// folder (no leading separator), which two copies of a folder share whatever
+// their parent folders; outside it, the absolute path.
+function TSyncFileRec.linkPlace(const side: TDoubleSide; out inside: Boolean): String;
+var
+  f: TFile;
+  root, target: String;
+begin
+  f:= self.filesOnSide[side];
+  root:= IncludeTrailingPathDelimiter(f.Path);
+  root:= Copy(root, 1, Length(root) - Length(self.relPath));
+  target:= GetAbsoluteFileName(f.Path, f.LinkProperty.LinkTo);
+  inside:= StrBegins(target, root);
+  if inside then
+    Result:= Copy(target, Length(root) + 1, MaxInt)
+  else
+    Result:= target;
+end;
+
+function TSyncFileRec.hasAbsoluteLinkInside: Boolean;
+var
+  side: TDoubleSide;
+  f: TFile;
+  inside: Boolean;
+begin
+  for side:= dsLeft to dsRight do begin
+    f:= self.filesOnSide[side];
+    if not (Assigned(f) and f.IsLink and (GetPathType(f.LinkProperty.LinkTo) = ptAbsolute)) then
+      continue;
+    linkPlace(side, inside);
+    if inside then
+      Exit(True);
+  end;
+  Result:= False;
+end;
+
+// Two links are the same link when they have the same target text, or point
+// at the same place in their own folders, or at the same file outside them.
+// One pointing into the other side's folder is not a copy of the other. A
+// link's own time is not compared: SFTP cannot set it (setstat follows it).
 function TSyncFileRec.linksAreEquivalent: Boolean;
 
   // The length of the target text; a plugin that cannot report the text
@@ -614,6 +657,7 @@ function TSyncFileRec.linksAreEquivalent: Boolean;
 
 var
   leftTarget, rightTarget: String;
+  inside: Boolean;
 begin
   leftTarget:= self.leftFile.LinkProperty.LinkTo;
   rightTarget:= self.rightFile.LinkProperty.LinkTo;
@@ -623,10 +667,7 @@ begin
   // lengths are the best available evidence of equal targets
   if (leftTarget = EmptyStr) or (rightTarget = EmptyStr) then
     Exit(linkLength(self.leftFile) = linkLength(self.rightFile));
-  // Different texts that resolve to the same place
-  Result:= mbCompareFileNames(
-    GetAbsoluteFileName(self.leftFile.Path, leftTarget),
-    GetAbsoluteFileName(self.rightFile.Path, rightTarget));
+  Result:= mbCompareFileNames(linkPlace(dsLeft, inside), linkPlace(dsRight, inside));
 end;
 
 procedure TSyncFileRec.updateState;
@@ -1116,6 +1157,8 @@ begin
     end;
 
     Inc( Result.total);
+    if TSyncFileRec(rec).hasAbsoluteLinkInside then
+      Inc( Result.absoluteLinks );
 
     if rec.hasLeftFile and NOT rec.hasRightFile then
       Inc( Result.leftUnique )
