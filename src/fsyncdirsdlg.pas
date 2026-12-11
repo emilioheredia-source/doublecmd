@@ -318,6 +318,10 @@ type
     SkipAllErrors: Boolean;
     DirExistsOption: TFileSourceOperationOptionDirectoryExists;
     SetPropertyError: TFileSourceOperationOptionSetPropertyError;
+    // Properties "Skip all" gave up on (a time that cannot be set, say), and
+    // those a batch started with, to tell which it gave up on
+    SkippedProperties: TCopyAttributesOptions;
+    FBatchProperties: TCopyAttributesOptions;
     SkipFlags: TFileSystemOperationHelperSkipFlags;
     // The same for delete batches. Whether deletions go to the trash is
     // preset from the global setting and chosen per run.
@@ -2353,6 +2357,7 @@ begin
   SkipAllErrors := False;
   DirExistsOption := gOperationOptionDirectoryExists;
   SetPropertyError := gOperationOptionSetPropertyError;
+  SkippedProperties := [];
   SkipFlags := Default(TFileSystemOperationHelperSkipFlags);
   ResetDeleteOptions;
   FDeleteToTrash := dialog.chkDeleteToTrash.Checked;
@@ -2560,6 +2565,8 @@ begin
   begin
     TFileSystemCopyOperation(operation).Verify := VerifyOption;
     TFileSystemCopyOperation(operation).SetPropertyError := SetPropertyError;
+    copyOperation.CopyAttributesOptions := copyOperation.CopyAttributesOptions - SkippedProperties;
+    FBatchProperties := copyOperation.CopyAttributesOptions;
     TFileSystemCopyOperation(operation).SkipFlags := SkipFlags;
     // A link is copied with its target text as it is, as over SFTP: "Correct
     // links" would make the copy point back at the original files
@@ -2580,6 +2587,7 @@ begin
   if operation is TFileSystemCopyOperation then
   begin
     SetPropertyError := TFileSystemCopyOperation(operation).SetPropertyError;
+    SkippedProperties := SkippedProperties + (FBatchProperties - copyOperation.CopyAttributesOptions);
     SkipFlags := TFileSystemCopyOperation(operation).SkipFlags;
   end
   else if operation is TWfxPluginCopyInOperation then

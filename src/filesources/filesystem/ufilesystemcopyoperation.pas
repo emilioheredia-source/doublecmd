@@ -227,6 +227,8 @@ begin
   FileExistsOption := FOperationHelper.FileExistsOption;
   DirExistsOption := FOperationHelper.DirExistsOption;
   SetPropertyError := FOperationHelper.SetPropertyError;
+  // Less the properties "Skip all" gave up on
+  CopyAttributesOptions := FOperationHelper.CopyAttributesOptions;
   FSkipFlags := FOperationHelper.SkipFlags;
   SkipAllErrors := FOperationHelper.SkipAllErrors;
   FreeAndNil(FOperationHelper);
