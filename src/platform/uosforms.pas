@@ -163,7 +163,7 @@ uses
   , uDCReadRSVG, uFileSourceUtil, uGdiPlusJPEG, uListGetPreviewBitmap
   , Clipbrd, JwaDbt, uThumbnailProvider, uShellFolder
   , uRecycleBinFileSource, uWslFileSource, uDCReadHEIF, uDCReadJXL
-  , uDCReadWIC, uShellFileSource, uPixMapManager
+  , uDCReadWIC, uShellFileSource, uPixMapManager, uWinShortcuts
     {$IF DEFINED(DARKWIN)}
     , uDarkStyle
     {$ELSEIF DEFINED(LCLQT5)}
@@ -642,7 +642,6 @@ end;
 
 procedure CreateShortcut(Self, Sender: TObject);
 var
-  ShortcutName: String;
   SelectedFiles: TFiles;
 begin
   if (not frmMain.ActiveFrame.FileSource.IsClass(TFileSystemFileSource)) or
@@ -654,23 +653,7 @@ begin
 
   SelectedFiles := frmMain.ActiveFrame.CloneSelectedOrActiveFiles;
   try
-    if SelectedFiles.Count > 0 then
-    begin
-      ShortcutName:= frmMain.NotActiveFrame.CurrentPath + SelectedFiles[0].NameNoExt + '.lnk';
-      if ShowInputQuery(rsMnuCreateShortcut, EmptyStr, ShortcutName) then
-      begin
-        if mbFileExists(ShortcutName) then
-        begin
-          if not msgYesNo(Format(rsMsgFileExistsRwrt, [WrapTextSimple(ShortcutName, 100)])) then
-            Exit;
-        end;
-        try
-          uMyWindows.CreateShortcut(SelectedFiles[0].FullPath, ShortcutName);
-        except
-          on E: Exception do msgError(E.Message);
-        end;
-      end;
-    end;
+    CreateShortcutsWithPrompt(SelectedFiles, frmMain.NotActiveFrame.CurrentPath);
   finally
     FreeAndNil(SelectedFiles);
   end;
@@ -846,6 +829,12 @@ begin
     Handler.Code:= @CreateShortcut;
     MenuItem.OnClick:= TNotifyEvent(Handler);
     mnuFiles.Insert(mnuFiles.IndexOf(miMakeDir) + 1, MenuItem);
+
+    MenuItem:= TMenuItem.Create(pmDropMenu);
+    MenuItem.Name:= 'miShortcut';
+    MenuItem.Caption:= rsMnuCreateShortcut;
+    MenuItem.OnClick:= frmMain.mnuDropClick;
+    pmDropMenu.Items.Insert(pmDropMenu.Items.IndexOf(miSymLink) + 1, MenuItem);
   end;
 end;
 {$ELSE}

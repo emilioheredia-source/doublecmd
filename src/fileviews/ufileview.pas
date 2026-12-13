@@ -60,7 +60,7 @@ type
   TDragDropType = (ddtInternal, ddtExternal);
   // Lists all operations supported by dragging and dropping items
   // in the panel (external, internal and via menu).
-  TDragDropOperation = (ddoCopy, ddoMove, ddoSymLink, ddoHardLink);
+  TDragDropOperation = (ddoCopy, ddoMove, ddoSymLink, ddoHardLink, ddoShortcut);
 
   TFileViewWorkers = specialize TFPGObjectList<TFileViewWorker>;
 

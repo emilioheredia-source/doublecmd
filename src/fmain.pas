@@ -1008,7 +1008,7 @@ uses
   fOptionsToolbarBase, fOptionsToolbarMiddle, fEditor, uColumns, StrUtils, uSysFolders,
   uColumnsFileView, dmHigh, uFileSourceOperationMisc
 {$IFDEF MSWINDOWS}
-  , uShellFileSource, uNetworkThread
+  , uShellFileSource, uNetworkThread, uWinShortcuts
 {$ENDIF}
 {$IFDEF DARWIN}
   , uCocoaModernFormConfig
@@ -2127,13 +2127,21 @@ begin
                              gShowDialogOnDragDrop);
             end;
 
-          ddoSymLink, ddoHardLink:
+          ddoSymLink, ddoHardLink, ddoShortcut:
             begin
               // Only for filesystem.
               if  ((GetDragDropType = ddtExternal) or
                   (SourcePanel.FileSource.IsClass(TFileSystemFileSource)))
               and (TargetFileSource.IsClass(TFileSystemFileSource)) then
               begin
+{$IF DEFINED(MSWINDOWS)}
+                if Operation = ddoShortcut then
+                begin
+                  if CreateShortcutsWithPrompt(Files, TargetPath) then
+                    TargetFileSource.Reload(TargetPath);
+                  Exit;
+                end;
+{$ENDIF}
                 // TODO: process multiple files
 
                 SourceFileName := Files.Items[0].FullPath;
@@ -2695,6 +2703,10 @@ begin
         else if (Sender as TMenuItem).Name = 'miHardLink' then
           begin
             TargetPanel.DoDragDropOperation(ddoHardLink, DropParamsRef);
+          end
+        else if (Sender as TMenuItem).Name = 'miShortcut' then
+          begin
+            TargetPanel.DoDragDropOperation(ddoShortcut, DropParamsRef);
           end
         else if (Sender as TMenuItem).Name = 'miCancel' then
           begin
