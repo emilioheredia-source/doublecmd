@@ -57,6 +57,7 @@ uses
   {$ENDIF}
   {$IFDEF LCLGTK2}
   uGtk2FixCursorPos,
+  uGtk2ButtonFocus,
   {$ENDIF}
   {$IFDEF LCLGTK3}
   uGtk3WSControls,
@@ -154,6 +155,10 @@ begin
 
   Application.Title:='Double Commander';
   Application.Initialize;
+
+{$IF DEFINED(LCLGTK2)}
+  ShowButtonFocusFrame;
+{$ENDIF}
 
 {$IF DEFINED(DARWIN)}
   GetMacFormatSettings(DefaultFormatSettings);
