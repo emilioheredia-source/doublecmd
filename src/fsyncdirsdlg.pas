@@ -28,7 +28,7 @@ unit fSyncDirsDlg;
 interface
 
 uses
-  Classes, SysUtils, IntegerList, FileUtil, Forms, Controls, Graphics, Dialogs, StdCtrls,
+  Classes, SysUtils, Generics.Collections, IntegerList, FileUtil, Forms, Controls, Graphics, Dialogs, StdCtrls,
   ExtCtrls, Buttons, ComCtrls, Grids, Menus, ActnList, EditBtn,
   DCOSUtils,
   uFileView, uFileSource, uFileSourceCopyOperation, uFile, uFileSourceOperation,
@@ -55,6 +55,19 @@ type
   protected
     procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure AutoAdjustColumn(aCol: Integer); override;
+  public
+    // Selects these rows only (ascending, at least one), the cursor on one of them
+    procedure selectRows(const rows: TIntegerList);
+  end;
+
+  TSyncRecSet = specialize THashSet<TSyncRec>;
+
+  { TSyncSelection }
+
+  // The selected files and folders, whatever rows they are on
+  TSyncSelection = record
+    recs: array of TSyncRec;
+    firstRow: Integer;            // where the cursor goes when none is left
   end;
 
   { TSyncDirsDlgState }
@@ -365,6 +378,8 @@ type
     procedure showLevel(const level: Integer);
     procedure createLevelButtons;
     function selectedViewIndexes: TIntegerList;
+    function takeSelection: TSyncSelection;
+    procedure putSelection(const selection: TSyncSelection);
     procedure foldSelected(const open: Boolean);
     procedure focusGrid;
     procedure openAllBelowSelected;
@@ -647,6 +662,33 @@ begin
   if preferedWidth < column.MinSize then
     preferedWidth:= column.MinSize;
   column.Width:= preferedWidth;
+end;
+
+procedure TDrawGrid.selectRows(const rows: TIntegerList);
+var
+  i: Integer;
+  firstOfRun: Integer = 0;
+  run, cursorRun: TGridRect;
+begin
+  i:= 0;
+  while (i < rows.Count - 1) and (rows[i] < Row) do
+    Inc(i);
+  Row:= rows[i];
+  ClearSelections;
+  cursorRun:= Selection;
+  for i:= 0 to rows.Count - 1 do begin
+    if (i < rows.Count - 1) and (rows[i + 1] = rows[i] + 1) then
+      continue;
+    run:= TGridRect.Create(0, rows[firstOfRun], ColCount - 1, rows[i]);
+    firstOfRun:= i + 1;
+    if (run.Top <= Row) and (Row <= run.Bottom) then
+      cursorRun:= run
+    else begin
+      Selection:= run;
+      AddSelectedRange;
+    end;
+  end;
+  Selection:= cursorRun;
 end;
 
 { TSyncDirsDlgStateHelper }
@@ -1675,16 +1717,15 @@ begin
   FView.actionsIncludeSubfolders := chkActionsSubfolders.Checked;
 end;
 
-// Rebuild the grid rows from the row list, keeping the cursor in range
+// Rebuild the grid rows from the row list
 procedure TfrmSyncDirsDlg.refreshView;
 var
-  r: Integer;
+  selection: TSyncSelection;
 begin
-  r := MainDrawGrid.Row;
+  selection := takeSelection;
   FView.build;
   MainDrawGrid.RowCount := FView.Count;
-  if (FView.Count > 0) and (r >= 0) then
-    MainDrawGrid.Row := Min(r, FView.Count - 1);
+  putSelection(selection);
   MainDrawGrid.Invalidate;
 end;
 
@@ -1695,7 +1736,9 @@ var
   r: Integer;
   current: TSyncViewRow;
   hadRow: Boolean;
+  selection: TSyncSelection;
 begin
+  selection := takeSelection;
   r := MainDrawGrid.Row;
   hadRow := (r >= 0) and (r < FView.Count);
   if hadRow then
@@ -1703,19 +1746,28 @@ begin
   FView.build;
   MainDrawGrid.RowCount := FView.Count;
   if hadRow and (FView.Count > 0) then
+  begin
     MainDrawGrid.Row := FView.rowShowing(current);
+    selection.firstRow := MainDrawGrid.Row;
+  end;
+  putSelection(selection);
   MainDrawGrid.Invalidate;
 end;
 
 // A folder with nothing inside has no box and nothing to open
 procedure TfrmSyncDirsDlg.toggleFolderRow(const viewIndex: Integer);
+var
+  selection: TSyncSelection;
 begin
   if (viewIndex < 0) or (viewIndex >= FView.Count) then Exit;
   if FView.row(viewIndex).kind = vrFile then Exit;
   if NOT FView.row(viewIndex).hasContent then Exit;
+  selection := takeSelection;
+  selection.firstRow := viewIndex;
   FView.toggle(viewIndex);
   MainDrawGrid.RowCount := FView.Count;
   MainDrawGrid.Row := viewIndex;
+  putSelection(selection);
   MainDrawGrid.Invalidate;
 end;
 
@@ -1773,6 +1825,56 @@ begin
   for i := 0 to MainDrawGrid.RowCount - 1 do
     if MainDrawGrid.IsCellSelected[0, i] then
       Result.Add(i);
+end;
+
+// The grid keeps its selection by row number, so without this a rebuild
+// leaves other files selected. Call it before the rows change and
+// putSelection after.
+function TfrmSyncDirsDlg.takeSelection: TSyncSelection;
+var
+  rows: TIntegerList;
+  i: Integer;
+begin
+  Result.firstRow := MainDrawGrid.Row;
+  rows := selectedViewIndexes;
+  try
+    if rows.Count > 0 then
+      Result.firstRow := rows[0];
+    SetLength(Result.recs, rows.Count);
+    for i := 0 to rows.Count - 1 do
+      Result.recs[i] := FView.row(rows[i]).rec;
+  finally
+    rows.Free;
+  end;
+end;
+
+// Selects again what is still listed; when nothing is, only the cursor's row
+procedure TfrmSyncDirsDlg.putSelection(const selection: TSyncSelection);
+var
+  selected: TSyncRecSet;
+  rec: TSyncRec;
+  rows: TIntegerList;
+  i: Integer;
+begin
+  selected := TSyncRecSet.Create;
+  rows := TIntegerList.Create;
+  try
+    for rec in selection.recs do
+      selected.Add(rec);
+    for i := 0 to FView.Count - 1 do
+      if selected.Contains(FView.row(i).rec) then
+        rows.Add(i);
+    if rows.Count > 0 then
+      MainDrawGrid.selectRows(rows)
+    else begin
+      if (FView.Count > 0) and (selection.firstRow >= 0) then
+        MainDrawGrid.Row := Min(selection.firstRow, FView.Count - 1);
+      MainDrawGrid.ClearSelections;
+    end;
+  finally
+    rows.Free;
+    selected.Free;
+  end;
 end;
 
 // As if the [+] or [-] of each selected folder were clicked
@@ -1887,11 +1989,15 @@ begin
 end;
 
 procedure TfrmSyncDirsDlg.FillFoundItemsDG;
+var
+  selection: TSyncSelection;
 begin
+  selection := takeSelection;
   InitVisibleItems;
   FView.build;
   MainDrawGrid.ColCount := 1;
   MainDrawGrid.RowCount := FView.Count;
+  putSelection(selection);
   MainDrawGrid.Invalidate;
   FFilteredCountRec:= FFilteredList.getCountRec;
   UpdateStatusBar;
