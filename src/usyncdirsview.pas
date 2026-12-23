@@ -42,6 +42,7 @@ type
   TSyncViewRow = record
     kind: TSyncViewRowKind;
     rec: TSyncRec;                // the file, or the folder's record
+    name: String;                 // files: kept here, as a delete changes the row list before the next build
     dirIndex: Integer;            // folders: index in the tree
     depth: Integer;               // 1 = top-level folder
     rowIndex: Integer;            // this row's index in the row list; -1 for a folder without one
@@ -373,6 +374,7 @@ begin
     fileRow:= Default( TSyncViewRow );
     fileRow.kind:= vrFile;
     fileRow.rec:= _rows.getSyncRec( i );
+    fileRow.name:= _rows.path( i );
     fileRow.dirIndex:= dirIndex;
     fileRow.depth:= depth + 1;
     fileRow.rowIndex:= i;

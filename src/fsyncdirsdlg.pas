@@ -346,7 +346,7 @@ type
     function stopOperation: Boolean;
     procedure doCopyProperties(const targetSide: TDoubleSide);
 
-    function getDisplayText(const aCol: Integer; const aRow: Integer): String;
+    function getDisplayText(const aCol: Integer; const viewRow: TSyncViewRow): String;
 
     procedure Compare;
     procedure FillFoundItemsDG;
@@ -1171,7 +1171,7 @@ begin
   if viewRow.kind <> vrFile then
     Exit;
 
-  s:= getDisplayText(aCol, viewRow.rowIndex);
+  s:= getDisplayText(aCol, viewRow);
   if s = EmptyStr then
     Exit;
 
@@ -1287,17 +1287,15 @@ end;
 procedure TfrmSyncDirsDlg.drawFileRow(const viewRow: TSyncViewRow; const aRect: TRect);
 var
   rec: TSyncRec;
-  fileName: String;
   indent: Integer;
 begin
   rec := viewRow.rec;
   MainDrawGrid.Canvas.Font.Color := fileRowColor(rec);
-  fileName := FFilteredList.path(viewRow.rowIndex);
   indent := rowIndentation(viewRow.depth);
   if rec.hasLeftFile then
-    drawFileSide(rec.leftFile, fileName, 0, 1, 2, LEFT_FILE_INDENTATION + indent, aRect);
+    drawFileSide(rec.leftFile, viewRow.name, 0, 1, 2, LEFT_FILE_INDENTATION + indent, aRect);
   if rec.hasRightFile then
-    drawFileSide(rec.rightFile, fileName, 6, 5, 4, indent, aRect);
+    drawFileSide(rec.rightFile, viewRow.name, 6, 5, 4, indent, aRect);
 end;
 
 // One side of a file row: the fileName, the size right-aligned, the date
@@ -2162,15 +2160,15 @@ begin
   end;
 end;
 
-function TfrmSyncDirsDlg.getDisplayText(const aCol: Integer; const aRow: Integer): String;
+function TfrmSyncDirsDlg.getDisplayText(const aCol: Integer; const viewRow: TSyncViewRow): String;
 var
   rec: TSyncRec;
 begin
   Result:= EmptyStr;
-  rec:= FFilteredList.getSyncRec(aRow);
+  rec:= viewRow.rec;
   case aCol of
     0: if rec.hasLeftFile then
-         Result:= FFilteredList.path(aRow);
+         Result:= viewRow.name;
     1: if rec.hasLeftFile then
          Result:= IntToStrTS(rec.leftFile.Size);
     2: if rec.hasLeftFile then
@@ -2180,7 +2178,7 @@ begin
     5: if rec.hasRightFile then
          Result:= IntToStrTS(rec.rightFile.Size);
     6: if rec.hasRightFile then
-         Result:= FFilteredList.path(aRow);
+         Result:= viewRow.name;
   end;
 end;
 
